@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FX options laboratory</title>
+<meta name="claude:search" content="An interactive learning dashboard for FX options. It prices vanillas, volatility smiles, strategies, digitals, dual digitals, barriers and reverse knock-outs (RKO/ERKO) and target redemption forwards (TARF), and shows Greeks, lifecycle P&amp;L and delta hedging. Dense tabbed quant workbench with live charts and Python reference code. Also known as an FX derivatives pricing calculator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: fixed market panel on the left drives every tab; tabs on top; concept text beside inputs, outputs as tiles, then charts. */
+:root {
+  --bg: #f1f4f3; --panel: #ffffff; --ink: #15222b; --muted: #55656f; --line: #d5dde0;
+  --accent: #0a6c74; --good: #1b7a4b; --bad: #b3261e;
+  --c1: #0a6c74; --c2: #c4561c; --c3: #4a4fb0; --c4: #9b2d6f;
+  --soft: #e6eded;
+  --display: 'IBM Plex Sans Condensed', 'IBM Plex Sans', system-ui, sans-serif;
+  --body: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0e181e; --panel: #15232b; --ink: #e3ebee; --muted: #8fa2ad; --line: #2a3c46;
+  --accent: #4cc3cc; --good: #4cc38a; --bad: #f07167; --c1: #4cc3cc; --c2: #f08a4b; --c3: #9da1f4; --c4: #e47fbc; --soft: #1b2e37; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #0e181e; --panel: #15232b; --ink: #e3ebee; --muted: #8fa2ad; --line: #2a3c46;
+  --accent: #4cc3cc; --good: #4cc38a; --bad: #f07167; --c1: #4cc3cc; --c2: #f08a4b; --c3: #9da1f4; --c4: #e47fbc; --soft: #1b2e37; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: 0.01em; }
+h3 { font-size: 17px; margin-bottom: 10px; }
+header.top { padding: 18px 20px 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; max-width: 1500px; margin: 0 auto; }
+header.top h1 { font-size: 28px; }
+header.top p { margin: 0; color: var(--muted); font-size: 13.5px; max-width: 70ch; }
+.app { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 16px; padding: 0 20px 28px; max-width: 1500px; margin: 0 auto; align-items: start; }
+aside { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+aside h2 { font-size: 15px; margin-bottom: 8px; }
+main { min-width: 0; }
+nav#tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 14px; border-bottom: 2px solid var(--line); }
+nav#tabs button { font: 500 14px var(--body); color: var(--muted); background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -2px; padding: 9px 12px; cursor: pointer; }
+nav#tabs button:hover { color: var(--ink); }
+nav#tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tab { display: flex; flex-direction: column; gap: 14px; }
+.tab[hidden] { display: none; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.split { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.prose p { max-width: 76ch; margin: 0 0 10px; }
+.prose p:last-child { margin-bottom: 0; }
+pre.eq { font: 12.5px/1.55 var(--mono); background: var(--soft); border-radius: 6px; padding: 10px 12px; overflow-x: auto; margin: 6px 0 12px; white-space: pre; }
+.fg { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 12px; }
+aside .fg { grid-template-columns: 1fr 1fr; }
+label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); position: relative; min-width: 0; }
+label.f input, label.f select { font: 14px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 100%; min-width: 0; }
+label.f input:disabled { opacity: 0.45; }
+label.f em { position: absolute; right: 8px; bottom: 7px; font: 11px var(--mono); color: var(--muted); font-style: normal; pointer-events: none; }
+label.f.r { grid-column: 1 / -1; }
+label.f.r input { padding: 0; accent-color: var(--accent); }
+label.f.r output { font: 12px var(--mono); color: var(--ink); }
+aside label.f.wide { grid-column: 1 / -1; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 9px 12px; min-width: 0; }
+.tk { font-size: 12px; color: var(--muted); }
+.tv { font: 500 21px var(--mono); font-variant-numeric: tabular-nums; margin: 2px 0; overflow-wrap: anywhere; }
+.tv.pos { color: var(--good); } .tv.neg { color: var(--bad); }
+.ts { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+.cgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 14px; }
+figure.cbox { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 12px 6px; min-width: 0; }
+figcaption { display: flex; flex-direction: column; margin-bottom: 4px; }
+figcaption b { font: 600 14.5px var(--display); }
+figcaption span { font-size: 12px; color: var(--muted); }
+.chart { min-width: 0; width: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 2px 0 2px 4px; }
+.legend i, .tip i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.plot { position: relative; }
+svg { display: block; max-width: 100%; }
+svg .gl { stroke: var(--line); stroke-width: 1; opacity: 0.8; } svg .gl.v { opacity: 0.4; }
+svg .zl { stroke: var(--muted); stroke-width: 1; }
+svg .rl { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 4; }
+svg .vl { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; opacity: 0.7; }
+svg .vt { fill: var(--muted); font: 10.5px var(--body); }
+svg .tk { fill: var(--muted); font: 11px var(--mono); }
+svg .al { fill: var(--muted); font: 11.5px var(--body); }
+svg .xh { stroke: var(--ink); stroke-width: 1; opacity: 0.4; pointer-events: none; }
+svg .hit { fill: transparent; cursor: crosshair; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: 11.5px var(--mono); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); z-index: 3; white-space: nowrap; }
+.tip .th { color: var(--muted); margin-bottom: 2px; } .tip b { margin-left: 10px; font-weight: 500; }
+.tw { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0; white-space: nowrap; }
+td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+table.prose td.n { font-family: var(--body); }
+table.compact td, table.compact th { padding: 3px 6px 3px 0; font-size: 12.5px; }
+table.heat td, table.heat th { text-align: right; padding: 6px 8px; font-family: var(--mono); font-size: 12px; border: 1px solid var(--bg); }
+table.heat tbody th { color: var(--ink); }
+.note { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; max-width: 80ch; }
+.warn { background: color-mix(in srgb, var(--bad) 12%, var(--panel)); border: 1px solid var(--bad); border-radius: 8px; padding: 10px 12px; font-size: 14px; grid-column: 1 / -1; }
+.empty { color: var(--muted); padding: 20px; font-size: 13px; }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+button:not([role=tab]):not(.copy) { font: 500 13px var(--body); color: var(--accent); background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+button:not([role=tab]):not(.copy):hover { border-color: var(--accent); }
+details.py { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; position: relative; }
+details.py summary { cursor: pointer; font: 600 14.5px var(--display); }
+details.py pre { font: 12px/1.5 var(--mono); background: var(--soft); border-radius: 6px; padding: 10px 12px; overflow-x: auto; margin: 10px 0 0; }
+button.copy { position: absolute; right: 14px; top: 8px; font: 12px var(--body); background: var(--soft); color: var(--accent); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+#g-warn { color: var(--bad); font-size: 12.5px; min-height: 1em; }
+footer { max-width: 1500px; margin: 0 auto; padding: 0 20px 28px; color: var(--muted); font-size: 12.5px; }
+@media (max-width: 980px) { .app { grid-template-columns: minmax(0, 1fr); } aside { position: static; max-height: none; } .split { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { header.top { padding: 14px 16px 6px; } .app { padding: 0 16px 24px; } footer { padding: 0 16px 24px; } .tv { font-size: 18px; } }
+@media (prefers-reduced-motion: no-preference) { .tile, nav#tabs button { transition: border-color 0.15s, color 0.15s; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>FX options laboratory</h1>
+  <p>Inception, lifecycle and exotic structures, priced live from one market snapshot. Market inputs are illustrative, not live quotes.</p>
+</header>
+<div class="app">
+  <aside aria-label="Market snapshot">
+    <h2>Market snapshot</h2>
+    <div class="fg">
+      <label class="f wide" for="g-pair"><span>Currency pair</span><select id="g-pair"><option value="EURUSD">EUR/USD</option><option value="GBPUSD">GBP/USD</option><option value="AUDUSD">AUD/USD</option><option value="USDJPY">USD/JPY</option></select></label>
+      <label class="f" for="g-spot"><span>Spot</span><input id="g-spot" type="number" value="1.0850" step="0.0005"></label>
+      <label class="f" for="g-days"><span>Days to expiry</span><input id="g-days" type="number" value="180" step="1" min="1"></label>
+      <label class="f" for="g-rd"><span>Quote ccy rate (rd)</span><input id="g-rd" type="number" value="4.25" step="0.05"><em>%</em></label>
+      <label class="f" for="g-rf"><span>Base ccy rate (rf)</span><input id="g-rf" type="number" value="2.50" step="0.05"><em>%</em></label>
+      <label class="f" for="g-atm"><span>ATM vol (DNS)</span><input id="g-atm" type="number" value="7.8" step="0.1" min="0.5"><em>%</em></label>
+      <label class="f" for="g-rr"><span>25Δ risk reversal</span><input id="g-rr" type="number" value="-0.40" step="0.05"><em>pts</em></label>
+      <label class="f" for="g-bf"><span>25Δ butterfly</span><input id="g-bf" type="number" value="0.25" step="0.05"><em>pts</em></label>
+      <label class="f" for="g-not"><span>Notional (base)</span><input id="g-not" type="number" value="10" step="1" min="0.1"><em>m</em></label>
+      <label class="f wide" for="g-conv"><span>Delta convention</span><select id="g-conv"><option value="spot">Spot delta</option><option value="fwd">Forward delta</option><option value="pa">Premium-adjusted spot delta</option></select></label>
+    </div>
+    <div id="g-warn" role="alert"></div>
+    <div id="g-readout" style="margin-top:10px"></div>
+  </aside>
+  <main id="main">
+    <nav id="tabs" role="tablist" aria-label="Modules"></nav>
+  </main>
+</div>
+<footer>Method: Garman–Kohlhagen for vanillas; quadratic smile in forward delta; Reiner–Rubinstein barriers; bivariate normal for dual digitals; seeded Monte Carlo (antithetic) for the TARF and the hedging simulator. Everything is computed in the browser from the inputs shown. Educational tool: not investment advice and not a pricing source.</footer>
+<script src="fx.js"></script>
+<script src="app.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
