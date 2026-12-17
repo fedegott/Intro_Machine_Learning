@@ -642,6 +642,89 @@ ${chartBox('gp-c5', 'Theta', 'Pips per calendar day')}
   $('gp-table').innerHTML = tbl(['Path', 'Days left', 'Spot', 'Delta', 'Cash gamma', `Vega (pips/pt)`, 'Theta (pips/d)', 'Value (pips)'], rows);
 });
 
+
+/* =====================  5c. GREEKS HEATMAP  ===================== */
+const HM_GREEKS = {
+  price: { n: 'Value', u: (m) => `${m.quote} pips`, f: (g, S, m) => g.price * m.pipF },
+  delta: { n: 'Delta (spot)', u: () => 'per unit foreign', f: (g) => g.delta },
+  gamma: { n: 'Cash gamma', u: () => '% notional per 1% spot', f: (g, S) => g.gamma * S * 0.01 * 100 },
+  vega: { n: 'Vega', u: (m) => `${m.quote} pips per vol pt`, f: (g, S, m) => g.vega * 0.01 * m.pipF },
+  theta: { n: 'Theta', u: (m) => `${m.quote} pips per day`, f: (g, S, m) => g.theta * m.pipF },
+  vanna: { n: 'Vanna', u: () => 'Δ change per vol pt', f: (g) => g.vanna * 0.01 },
+  volga: { n: 'Volga', u: (m) => `${m.quote} pips per vol pt²`, f: (g, S, m) => g.volga * 1e-4 * m.pipF },
+};
+let HM = null;
+function rgbOf(v) { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#888'; const h = c.fillStyle; if (h[0] === '#') return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); const q = h.match(/[\d.]+/g); return q.slice(0, 3).map(Number); }
+const mixc = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
+DEF('heat', 'Greeks heatmap', () => `
+<div class="split">
+<div class="card prose"><h3>Concept</h3>
+<p>Each Greek is a surface G(S, τ) over spot and time to expiry. The map shows the whole surface for the Vanilla-tab option at once: vertical axis is the time left (expiry at the bottom), horizontal axis is spot. Read it along a row to see the profile at a fixed date, and down a column to see how a fixed spot level decays through time.</p>
+<p>The dashed cone marks the ±1σ and ±2σ range of spot reachable from today under the option's vol, so the part of the surface a position is likely to traverse is visible. Colour limits are clipped at the 98th percentile so that the near-expiry singularity at the strike does not wash out the rest. Hover to read every Greek at a point.</p></div>
+<div class="card"><h3>Surface</h3><div class="fg">
+${sel('hm-g', 'Greek', Object.entries(HM_GREEKS).map(([k, v]) => [k, v.n]), 'gamma')}
+${fld('hm-rng', 'Spot range', 12, { step: 1, unit: '% ±' })}
+${rng_('hm-tau', 'Cross-section: days left', 90, 1, 365, 1, ' d')}
+</div></div></div>
+<figure class="cbox"><figcaption><b id="hm-title">Heatmap</b><span id="hm-sub"></span></figcaption>
+<div class="hmwrap"><canvas id="hm-cv" aria-label="Greek heatmap over spot and time to expiry"></canvas></div>
+<div id="hm-read" class="note"></div></figure>
+<div class="cgrid">${chartBox('hm-c1', 'Cross-section at fixed time to expiry', 'The horizontal slices of the map above, for the chosen days left and two shorter horizons')}</div>`, () => {
+  const m = G, o = currentOption(m);
+  if (!o.K || !isFinite(o.K)) { $('hm-read').innerHTML = '<div class="warn">Define a valid strike on the Vanilla tab.</div>'; return; }
+  const { type, K, vol } = o, key = $('hm-g').value, def = HM_GREEKS[key], D = m.days, rg = val('hm-rng') / 100;
+  $('hm-tau').max = Math.max(2, Math.ceil(D)); if (+$('hm-tau').value > D) $('hm-tau').value = Math.ceil(D);
+  const S0 = m.S * (1 - rg), S1 = m.S * (1 + rg), nx = 120, ny = 80, tmin = 0.5;
+  const at = (S, tau) => FX.gk(type, S, K, tau / 365, m.rd, m.rf, vol);
+  const vals = new Float64Array(nx * ny); const abs = [];
+  for (let j = 0; j < ny; j++) { const tau = D - (D - tmin) * j / (ny - 1); for (let i = 0; i < nx; i++) { const S = S0 + (S1 - S0) * i / (nx - 1), v = def.f(at(S, tau), S, m); vals[j * nx + i] = v; abs.push(Math.abs(v)); } }
+  abs.sort((a, b) => a - b);
+  let lo = Math.min(...vals), hi = Math.max(...vals); const clip = abs[Math.floor(0.98 * (abs.length - 1))] || 1, signed = lo < -1e-9 * clip && hi > 1e-9 * clip;
+  if (signed) { lo = -Math.min(clip, Math.max(-lo, hi)); hi = -lo; } else { const pos = hi > 0; lo = pos ? 0 : -clip; hi = pos ? clip : 0; if (pos && lo === hi) hi = 1; }
+  HM = { m, S0, S1, D, tmin, nx, ny, vals, lo, hi, signed, key, def, at, K, vol, type };
+  $('hm-title').textContent = `${def.n} versus spot and time to expiry`; $('hm-sub').textContent = `${def.u(m)}; long option per unit foreign notional; strike ${px(K)}, vol ${pct(vol, 2)}`;
+  drawHeat();
+  const tau0 = val('hm-tau'), xs = lin(S0, S1, 100), taus = [tau0, tau0 / 3, Math.max(tau0 / 10, tmin)];
+  chart('hm-c1', { series: taus.map((t, k) => ({ name: `${nf(t, 1)} d left`, x: xs, y: xs.map((S) => def.f(at(S, t), S, m)) })), xLabel: `Spot (${m.quote} per ${m.base})`, yLabel: `${def.n} (${def.u(m)})`, xFmt: px, vlines: [{ x: K, label: 'Strike' }, { x: m.F, label: 'Forward' }], zero: true });
+  hmReadout(K, Math.min(Math.max(tau0, tmin), D));
+});
+function hmReadout(S, tau) {
+  if (!HM) return; const { m, at } = HM, g = at(S, tau);
+  $('hm-read').innerHTML = `<b>Spot ${px(S)}, ${nf(tau, 1)} days left:</b> value ${pips(g.price)} pips · delta ${nf(g.delta, 3)} · cash gamma ${nf(g.gamma * S, 3) && nf(g.gamma * S * 0.01 * 100, 2)}% · vega ${nf(g.vega * 0.01 * m.pipF, 2)} pips/pt · theta ${nf(g.theta * m.pipF, 2)} pips/day · vanna ${nf(g.vanna * 0.01, 4)} · volga ${nf(g.volga * 1e-4 * m.pipF, 3)}`;
+}
+function drawHeat() {
+  if (!HM) return; const cv = $('hm-cv'), wrap = cv.parentElement, W = Math.max(300, wrap.clientWidth), H = 430, dpr = window.devicePixelRatio || 1;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  const { m, S0, S1, D, tmin, nx, ny, vals, lo, hi, signed, K, vol } = HM, L = 62, R = 74, T = 8, B = 46, pw = W - L - R, ph = H - T - B;
+  const panel = rgbOf('--panel'), neg = rgbOf('--c3'), pos = signed ? rgbOf('--c2') : rgbOf('--c1');
+  const col = (v) => { if (signed) { const t = Math.max(-1, Math.min(1, v / hi)); return t >= 0 ? mixc(panel, pos, t) : mixc(panel, neg, -t); } const t = Math.max(0, Math.min(1, (v - lo) / (hi - lo || 1))); return mixc(panel, pos, t); };
+  const off = document.createElement('canvas'); off.width = nx; off.height = ny; const oc = off.getContext('2d'), im = oc.createImageData(nx, ny);
+  for (let k = 0; k < nx * ny; k++) { const [r, g, b] = col(vals[k]); im.data[4 * k] = r; im.data[4 * k + 1] = g; im.data[4 * k + 2] = b; im.data[4 * k + 3] = 255; }
+  oc.putImageData(im, 0, 0); c.imageSmoothingEnabled = true; c.drawImage(off, L, T, pw, ph);
+  const X = (S) => L + (S - S0) / (S1 - S0) * pw, Y = (tau) => T + (D - tau) / (D - tmin) * ph, muted = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim(), ink = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim();
+  c.font = '11px "IBM Plex Mono", monospace'; c.fillStyle = muted; c.strokeStyle = muted; c.lineWidth = 1;
+  niceTicks(S0, S1, Math.max(3, Math.floor(pw / 90))).forEach((v) => { c.textAlign = 'center'; c.fillText(px(v), X(v), T + ph + 16); c.beginPath(); c.moveTo(X(v), T + ph); c.lineTo(X(v), T + ph + 4); c.stroke(); });
+  niceTicks(tmin, D, 6).forEach((v) => { c.textAlign = 'right'; c.fillText(nf(v, 0), L - 8, Y(v) + 4); c.beginPath(); c.moveTo(L - 4, Y(v)); c.lineTo(L, Y(v)); c.stroke(); });
+  c.font = '11.5px "IBM Plex Sans", sans-serif'; c.textAlign = 'center'; c.fillText(`Spot (${m.quote} per ${m.base})`, L + pw / 2, H - 6);
+  c.save(); c.translate(13, T + ph / 2); c.rotate(-Math.PI / 2); c.fillText('Days to expiry (d)', 0, 0); c.restore();
+  c.setLineDash([5, 4]); c.strokeStyle = ink; c.globalAlpha = 0.75; [[K, 'Strike'], [m.F, 'Forward']].forEach(([v, n], i) => { if (v > S0 && v < S1) { c.beginPath(); c.moveTo(X(v), T); c.lineTo(X(v), T + ph); c.stroke(); c.fillStyle = ink; c.textAlign = 'left'; c.fillText(n, X(v) + 4, T + 12 + i * 12); } });
+  c.setLineDash([2, 3]); [1, 2].forEach((z) => [1, -1].forEach((sg) => { c.beginPath(); let first = true; for (let e = 0; e <= D - tmin; e += (D - tmin) / 60) { const S = m.S * Math.exp(sg * z * vol * Math.sqrt(e / 365)), tau = D - e; if (S < S0 || S > S1) continue; if (first) { c.moveTo(X(S), Y(tau)); first = false; } else c.lineTo(X(S), Y(tau)); } c.stroke(); }));
+  c.globalAlpha = 1; c.setLineDash([]); c.strokeStyle = muted; c.strokeRect(L, T, pw, ph);
+  const bx = W - R + 18, bw = 14; for (let k = 0; k < ph; k++) { const v = hi - (hi - lo) * k / (ph - 1), [r, g, b] = col(v); c.fillStyle = `rgb(${r},${g},${b})`; c.fillRect(bx, T + k, bw, 1.5); }
+  c.strokeStyle = muted; c.strokeRect(bx, T, bw, ph); c.fillStyle = muted; c.textAlign = 'left'; c.font = '10.5px "IBM Plex Mono", monospace';
+  [[hi, T + 8], [(hi + lo) / 2, T + ph / 2 + 4], [lo, T + ph]].forEach(([v, y]) => c.fillText(autoFmt(v), bx + bw + 4, y));
+  c.fillStyle = muted; c.font = '10px "IBM Plex Sans", sans-serif'; c.fillText('clipped', bx, T + ph + 14);
+  if (!cv.__bound) {
+    cv.__bound = true;
+    cv.addEventListener('pointermove', (e) => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, H_ = HM; if (!H_) return; const w2 = r.width - L - R, h2 = r.height - T - B; if (x < L || x > L + w2 || y < T || y > T + h2) return; hmReadout(H_.S0 + (x - L) / w2 * (H_.S1 - H_.S0), Math.max(H_.tmin, H_.D - (y - T) / h2 * (H_.D - H_.tmin))); });
+    if (window.ResizeObserver) new ResizeObserver(() => { if (Math.abs(cv.__w - wrap.clientWidth) > 3) { cv.__w = wrap.clientWidth; drawHeat(); } }).observe(wrap);
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTimeout(drawHeat, 50));
+    new MutationObserver(() => setTimeout(drawHeat, 50)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+  cv.__w = wrap.clientWidth;
+}
+
 /* =====================  6. DIGITALS AND TOUCHES  ===================== */
 DEF('digital', 'Digitals', () => `
 <div class="split">
