@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asia NDF basis monitor</title>
+<meta name="claude:search" content="Quant dashboard for 1-month Asian non-deliverable forwards (USDKRW, USDTWD, USDINR, USDIDR, USDPHP, USDMYR) on simulated data. Shows NDF-to-onshore basis, Kalman fair value and z-scores, HMM stress regimes, GARCH volatility, bid-offer spreads, PCA of the basis, Kalman cross-pair spreads, VaR and a walk-forward mean-reversion backtest. Dense dark or light trading-terminal style with tables, heatmaps and line charts.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+/* Layout idea: one dense terminal page. Header with pair tabs, cross-section table first,
+   then sections of paired charts. Mono numerals, neutral slate surfaces, blue as the lead series. */
+:root{
+  --bg:#f4f6f9; --surface:#ffffff; --ink:#141922; --muted:#5a6574; --line:#e1e5ec; --soft:#eef1f6;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#d98e00; --s5:#ee7fac; --s6:#008a17; --s7:#6a4ce2;
+  --good:#17803d; --warn:#a96a00; --bad:#c23a36; --shade:rgba(194,58,54,.10);
+  --f-sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --f-mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0e1116; --surface:#161a21; --ink:#e7eaef; --muted:#98a2b0; --line:#262c36; --soft:#1c212a;
+    --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef;
+    --good:#3fb26a; --warn:#d9a23a; --bad:#ee6a66; --shade:rgba(238,106,102,.14);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0e1116; --surface:#161a21; --ink:#e7eaef; --muted:#98a2b0; --line:#262c36; --soft:#1c212a;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef;
+  --good:#3fb26a; --warn:#d9a23a; --bad:#ee6a66; --shade:rgba(238,106,102,.14);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--f-sans);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1320px;margin:0 auto;padding:0 16px 56px}
+header{padding:20px 0 12px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between}
+h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em;text-wrap:balance}
+.sub{color:var(--muted);font-size:13px;margin-top:4px}
+.badge{display:inline-block;font:500 11px var(--f-mono);letter-spacing:.06em;padding:3px 8px;border:1px solid var(--warn);color:var(--warn);border-radius:3px;margin-right:8px;vertical-align:1px}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{font:500 12px var(--f-mono);padding:6px 11px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:4px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--s1);border-color:var(--s1);color:#fff}
+.seg button:focus-visible,select:focus-visible,tr[data-k]:focus-visible,td.cx:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+.lab{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;margin-right:6px}
+section{margin-top:28px}
+h2{font-size:15px;font-weight:600;margin:0 0 4px;display:flex;gap:10px;align-items:baseline}
+h2 .tag{font:400 11px var(--f-mono);color:var(--muted)}
+.lede{color:var(--muted);font-size:13px;margin:0 0 12px;max-width:95ch}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px;min-width:0}
+.card h3{font-size:12px;font-weight:500;color:var(--muted);margin:0 0 8px;text-transform:uppercase;letter-spacing:.06em}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.chart{position:relative;height:270px}
+.chart.sm{height:220px}.chart.lg{height:320px}
+.tiles{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-width:0}
+.tile .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.tile .v{font:500 20px var(--f-mono);margin-top:2px;font-variant-numeric:tabular-nums}
+.tile .n{font-size:12px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+.tablewrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font:12.5px var(--f-mono);font-variant-numeric:tabular-nums}
+th,td{padding:6px 9px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+th{font:500 11px var(--f-sans);color:var(--muted);text-transform:uppercase;letter-spacing:.05em;position:sticky;top:0;background:var(--surface)}
+th:first-child,td:first-child{text-align:left}
+tbody tr[data-k]{cursor:pointer}
+tbody tr[data-k]:hover{background:var(--soft)}
+tbody tr.on{background:var(--soft);box-shadow:inset 3px 0 0 var(--s1)}
+.pill{display:inline-block;font:500 11px var(--f-mono);padding:2px 7px;border-radius:3px;border:1px solid var(--line)}
+.pill.up{color:var(--bad);border-color:var(--bad)}.pill.dn{color:var(--good);border-color:var(--good)}.pill.w{color:var(--warn);border-color:var(--warn)}
+.pill.f{color:var(--muted)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:12.5px;margin:0}
+.kv dt{color:var(--muted)}.kv dd{margin:0;font:12.5px var(--f-mono);text-align:right;font-variant-numeric:tabular-nums}
+.heat td{text-align:center;min-width:54px}
+.heat td.cx{cursor:pointer}
+.note{font-size:12px;color:var(--muted);margin-top:8px}
+.eq{font:12.5px var(--f-mono);background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:8px 10px;margin:6px 0;overflow-x:auto;white-space:pre}
+details{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 14px;margin-top:8px}
+summary{cursor:pointer;font-weight:500}
+details p{margin:8px 0;max-width:100ch}
+select{font:12px var(--f-mono);padding:5px 8px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+.pos{color:var(--good)}.neg{color:var(--bad)}
+footer{margin-top:32px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px;max-width:110ch}
+@media (max-width:520px){.chart{height:240px}.tile .v{font-size:17px}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div>
+    <h1 id="top">Asia NDF 1M basis monitor</h1>
+    <div class="sub"><span class="badge">SIMULATED DATA</span><span id="asof">Loading</span></div>
+  </div>
+  <div class="sub" style="max-width:62ch">Basis = NDF-implied local yield minus onshore yield, annualised bp. All series come from a calibrated simulator, not from market feeds.</div>
+</header>
+
+<div class="bar">
+  <div class="seg" id="pairTabs" role="group" aria-label="Currency pair"></div>
+  <div class="seg" id="rangeTabs" role="group" aria-label="Chart range">
+    <span class="lab" style="align-self:center">Range</span>
+    <button data-d="126" aria-pressed="false">6M</button>
+    <button data-d="252" aria-pressed="false">1Y</button>
+    <button data-d="504" aria-pressed="true">2Y</button>
+    <button data-d="9999" aria-pressed="false">All</button>
+  </div>
+</div>
+
+<section id="s-xs">
+  <h2>Cross-section <span class="tag">all pairs, last close</span></h2>
+  <p class="lede">Select a row to drive every panel below. Z-score is the basis minus its Kalman fair value, scaled by the training-window standard deviation. Signal fires at |z| &ge; 1.5; the watch band starts at 1.0.</p>
+  <div class="card"><div class="tablewrap"><table id="xsTable"></table></div></div>
+</section>
+
+<section id="s-sel">
+  <h2><span id="selName">USDKRW</span> <span class="tag" id="selSub"></span></h2>
+  <div class="tiles" id="tiles"></div>
+</section>
+
+<section id="s-basis">
+  <h2>Basis, fair value and signal <span class="tag">levels in annualised bp</span></h2>
+  <p class="lede">A local-level plus AR(1) state-space model separates a slowly moving fair value from the mean-reverting deviation. Parameters are estimated on the first 500 days; the filter then runs forward with no look-ahead in the states. Red shading marks days when the filtered probability of the high-volatility regime exceeds 0.5.</p>
+  <div class="grid g2">
+    <div class="card" id="c-basis"><h3>NDF 1M basis vs Kalman fair value &plusmn;2&sigma;</h3><div class="chart lg"><canvas id="ch-basis" role="img" aria-label="NDF basis with Kalman fair value band"></canvas></div></div>
+    <div class="card" id="c-z"><h3>Standardised deviation (z) and entries</h3><div class="chart lg"><canvas id="ch-z" role="img" aria-label="Kalman z-score with entry markers"></canvas></div></div>
+  </div>
+  <div class="grid g3" style="margin-top:12px">
+    <div class="card"><h3>Mean-reversion diagnostics</h3><dl class="kv" id="kvOU"></dl></div>
+    <div class="card"><h3>Regime model (2-state HMM on spot returns)</h3><dl class="kv" id="kvHMM"></dl></div>
+    <div class="card"><h3>State-space fit</h3><dl class="kv" id="kvKF"></dl></div>
+  </div>
+</section>
+
+<section id="s-fwd">
+  <h2>Forward decomposition and microstructure</h2>
+  <p class="lede">The NDF-implied yield is backed out of the outright and spot using the USD rate. Its gap to the onshore yield is the basis. Bid-offer widths scale with volatility, so the log-log slope measures liquidity elasticity.</p>
+  <div class="grid g2">
+    <div class="card"><h3>NDF-implied yield vs onshore yield vs USD rate (%)</h3><div class="chart"><canvas id="ch-yld" role="img" aria-label="Yield decomposition"></canvas></div></div>
+    <div class="card"><h3>NDF 1M bid-offer width (bp of spot)</h3><div class="chart"><canvas id="ch-spr" role="img" aria-label="Bid-offer width"></canvas></div></div>
+  </div>
+  <div class="grid g3" style="margin-top:12px">
+    <div class="card"><h3>Width vs volatility (log-log)</h3><div class="chart sm"><canvas id="ch-sc" role="img" aria-label="Scatter of log spread against log volatility"></canvas></div><div class="note" id="scNote"></div></div>
+    <div class="card"><h3>Quote and carry</h3><dl class="kv" id="kvQ"></dl></div>
+    <div class="card"><h3>Forward-premium (UIP) regression</h3><dl class="kv" id="kvF"></dl><div class="note" id="fNote"></div></div>
+  </div>
+</section>
+
+<section id="s-vol">
+  <h2>Volatility and carry-to-risk</h2>
+  <p class="lede">GARCH(1,1) with Student-t innovations, a RiskMetrics EWMA (&lambda;=0.94) and 21-day realised volatility, all annualised. Carry-to-risk is the annualised forward premium divided by the GARCH volatility.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Spot volatility (% annualised)</h3><div class="chart"><canvas id="ch-vol" role="img" aria-label="Volatility estimators"></canvas></div></div>
+    <div class="card"><h3>Carry-to-risk (premium / GARCH vol)</h3><div class="chart"><canvas id="ch-cr" role="img" aria-label="Carry to risk"></canvas></div></div>
+  </div>
+</section>
+
+<section id="s-pca">
+  <h2>Factor structure across the six NDF bases</h2>
+  <p class="lede">PCA on standardised daily basis changes. PC1 is the common offshore-USD-demand factor. Residuals after regressing each basis on PC1 give a cross-sectional relative-value z-score that is free of the common move (full-sample betas, so descriptive only).</p>
+  <div class="grid g3">
+    <div class="card"><h3>Variance explained (%)</h3><div class="chart sm"><canvas id="ch-scree" role="img" aria-label="Scree plot"></canvas></div></div>
+    <div class="card"><h3>Loadings, PC1 to PC3</h3><div class="chart sm"><canvas id="ch-load" role="img" aria-label="PCA loadings"></canvas></div></div>
+    <div class="card"><h3>Idiosyncratic z (basis ex-PC1), last close</h3><div class="chart sm"><canvas id="ch-res" role="img" aria-label="Residual z by pair"></canvas></div></div>
+  </div>
+  <div class="grid g3" style="margin-top:12px">
+    <div class="card"><h3>PC1 common factor (std units)</h3><div class="chart sm"><canvas id="ch-pc1" role="img" aria-label="PC1 factor series"></canvas></div><div class="note" id="pcNote"></div></div>
+    <div class="card"><h3>EWMA correlation, basis changes (&lambda;=0.97)</h3><div class="tablewrap"><table class="heat" id="hb"></table></div></div>
+    <div class="card"><h3>EWMA correlation, spot returns (&lambda;=0.97)</h3><div class="tablewrap"><table class="heat" id="hr"></table></div></div>
+  </div>
+</section>
+
+<section id="s-rv">
+  <h2>Relative value: Kalman dynamic-hedge spreads <span class="tag">basis<sub>Y</sub> = &alpha;<sub>t</sub> + &beta;<sub>t</sub> basis<sub>X</sub> + &epsilon;<sub>t</sub></span></h2>
+  <p class="lede">Time-varying regression with random-walk coefficients (&delta;=10<sup>-5</sup>). The z-score is the one-step prediction error scaled by its own predictive standard deviation. The matrix shows the last z above the diagonal and the Engle-Granger p-value below it. Click a cell to load the pair.</p>
+  <div class="grid g2">
+    <div class="card">
+      <h3>Pair selection</h3>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+        <label class="lab" for="legY">Y</label><select id="legY"></select>
+        <label class="lab" for="legX">X</label><select id="legX"></select>
+      </div>
+      <dl class="kv" id="kvX"></dl>
+      <div class="tablewrap" style="margin-top:12px"><table class="heat" id="hx"></table></div>
+    </div>
+    <div class="card"><h3>Spread z-score</h3><div class="chart"><canvas id="ch-xz" role="img" aria-label="Cross-pair spread z-score"></canvas></div>
+      <h3 style="margin-top:12px">Dynamic hedge ratio &beta;<sub>t</sub></h3><div class="chart sm"><canvas id="ch-xb" role="img" aria-label="Dynamic hedge ratio"></canvas></div></div>
+  </div>
+</section>
+
+<section id="s-risk">
+  <h2>Tail risk <span class="tag">USD 10m notional, short USD NDF, 1 day</span></h2>
+  <p class="lede">Filtered historical simulation: GARCH standardised residuals are resampled and rescaled by the one-day-ahead volatility forecast. The parametric column uses the fitted Student-t. Basis PV01 is the USD move per 1 bp of NDF-implied yield.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Standardised residual density</h3><div class="chart"><canvas id="ch-hist" role="img" aria-label="Residual density against normal and Student-t"></canvas></div><div class="note" id="hNote"></div></div>
+    <div class="card"><h3>VaR and ES by pair (USD)</h3><div class="tablewrap"><table id="varT"></table></div></div>
+  </div>
+</section>
+
+<section id="s-bt">
+  <h2>Walk-forward basis mean-reversion backtest <span class="tag">out-of-sample, after day 500</span></h2>
+  <p class="lede">Enter against the basis when |z| &ge; 1.5, exit at |z| &lt; 0.3 or a sign flip, stop at |z| &ge; 4 with a 5-day cooldown. P&amp;L is in basis space (constant-maturity approximation, no roll or fixing mechanics), net of half the quoted bid-offer on every position change. The simulator builds mean reversion into the basis, so the result illustrates the method and cost accounting, not an expected live edge.</p>
+  <div class="grid g2">
+    <div class="card"><h3>Cumulative net P&amp;L (USD thousands)</h3><div class="chart"><canvas id="ch-pnl" role="img" aria-label="Cumulative P&L"></canvas></div></div>
+    <div class="card"><h3>Portfolio drawdown (USD thousands)</h3><div class="chart"><canvas id="ch-dd" role="img" aria-label="Drawdown"></canvas></div></div>
+  </div>
+  <div class="card" style="margin-top:12px"><div class="tablewrap"><table id="btT"></table></div></div>
+</section>
+
+<section id="s-m">
+  <h2>Methods</h2>
+  <details><summary>Definitions and data generating process</summary>
+    <p>Forward quote is USDXXX, &tau; = 1/12. Onshore-implied forward and the simulated NDF outright:</p>
+    <div class="eq">F_cip = S (1 + r_on&middot;&tau;) / (1 + r_usd&middot;&tau;)
+F_ndf = S (1 + (r_on + b/10<sup>4</sup>)&middot;&tau;) / (1 + r_usd&middot;&tau;)
+y_ndf = [ (F_ndf / S)(1 + r_usd&middot;&tau;) &minus; 1 ] / &tau;        basis b = y_ndf &minus; r_on</div>
+    <p>Spot returns follow a GARCH(1,1) volatility with t(6) innovations, a one-factor correlation structure and a two-state Markov volatility regime (calm 100 days, stress 20 days on average). The basis is b = &mu;(t) + &lambda;<sub>i</sub>L<sub>t</sub> + x<sub>i,t</sub>: a slow sinusoidal level, a common latent offshore-USD-demand factor L that rises in stress, and an Ornstein-Uhlenbeck idiosyncratic term with rare jumps. Bid-offer widths scale with the square root of the regime volatility multiplier. Rates are OU processes. Every parameter is illustrative.</p>
+  </details>
+  <details><summary>Mean reversion tests</summary>
+    <p>OU is calibrated from the AR(1) regression b<sub>t</sub> = c + &phi;b<sub>t&minus;1</sub> + &epsilon;: &kappa; = &minus;252 ln &phi;, &mu; = c/(1&minus;&phi;), half-life = ln 2 / (&minus;ln &phi;) days. The augmented Dickey-Fuller test (AIC lag choice, constant) tests a unit root. The Lo-MacKinlay variance ratio VR(q) = Var(b<sub>t</sub>&minus;b<sub>t&minus;q</sub>) / (q Var(&Delta;b)) is below 1 under mean reversion. The Hurst exponent comes from the slope of log Var(b<sub>t</sub>&minus;b<sub>t&minus;q</sub>) on log q for q = 1..32, H &lt; 0.5 indicating anti-persistence.</p>
+  </details>
+  <details><summary>State-space fair value</summary>
+    <p>b<sub>t</sub> = m<sub>t</sub> + x<sub>t</sub> + &eta;<sub>t</sub>, with m<sub>t</sub> = m<sub>t&minus;1</sub> + &xi;<sub>t</sub> and x<sub>t</sub> = &phi;x<sub>t&minus;1</sub> + &zeta;<sub>t</sub>. The level variance is not identified by plain maximum likelihood when jumps and regime variance are present, so it is profiled on a capped grid; the other parameters are fitted by MLE on days 1 to 500. The filtered level is the fair value. The z-score divides b &minus; m by the training-window standard deviation of that gap, which keeps it near unit variance.</p>
+  </details>
+  <details><summary>Regimes, volatility and tail risk</summary>
+    <p>A two-state Gaussian Markov-switching model with state-dependent mean and variance is fitted to spot returns; the dashboard shows the filtered (causal) probability of the high-variance state and expected durations 1/(1&minus;p<sub>ii</sub>). GARCH(1,1)-t is estimated by maximum likelihood: h<sub>t</sub> = &omega; + &alpha;e<sup>2</sup><sub>t&minus;1</sub> + &beta;h<sub>t&minus;1</sub>. VaR and ES use filtered historical simulation with 40,000 draws. The Fama regression &Delta;s<sub>t+21</sub> = a + &beta;(f<sub>t</sub> &minus; s<sub>t</sub>) + u uses Newey-West (21 lags) errors; UIP implies &beta; = 1, and &beta; &lt; 1 is the forward-premium puzzle.</p>
+  </details>
+  <details><summary>Cross-section and relative value</summary>
+    <p>PCA uses the correlation matrix of standardised &Delta;basis. Kalman hedge regression (Chan): &theta;<sub>t</sub> = &theta;<sub>t&minus;1</sub> + w<sub>t</sub>, Var(w) = &delta;/(1&minus;&delta;) I; prediction error e<sub>t</sub> = y<sub>t</sub> &minus; H<sub>t</sub>&theta;<sub>t|t&minus;1</sub>, Q<sub>t</sub> = H P H&prime; + V<sub>e</sub>; z<sub>t</sub> = e<sub>t</sub>/&radic;Q<sub>t</sub>. The static OLS residual is tested for cointegration with the Engle-Granger procedure (MacKinnon p-values).</p>
+  </details>
+  <details><summary>Backtest accounting</summary>
+    <p>Position &minus;1/0/+1 at the close is applied to the next day: P&amp;L<sub>t+1</sub> = pos<sub>t</sub> (b<sub>t</sub> &minus; b<sub>t+1</sub>) PV01, with PV01 = N&tau;10<sup>-4</sup>/(1 + r<sub>usd</sub>&tau;) and N = USD 10m. Cost per position change = |&Delta;pos| &middot; N &middot; &frac12; &middot; spread<sub>bp</sub> &middot; 10<sup>-4</sup>. The probabilistic Sharpe ratio is PSR = &Phi;( SR&radic;(n&minus;1) / &radic;(1 &minus; &gamma;<sub>3</sub>SR + (&gamma;<sub>4</sub>&minus;1)SR<sup>2</sup>/4) ) against a zero benchmark, using daily skewness &gamma;<sub>3</sub> and kurtosis &gamma;<sub>4</sub>.</p>
+  </details>
+</section>
+
+<footer>
+  Every number on this page is simulated by <code>ndf_pipeline.py</code> (seeded NumPy generator, 1,043 business days to 17 Dec 2026). Pair names, spot starting levels and rate levels are only loosely realistic. Nothing here is a market quote, a forecast or trading advice. Real NDF fixings, onshore curves and dealer quotes would replace the simulated inputs one for one.
+</footer>
+</div>
+
+<script>
+(function(){
+'use strict';
+const $=s=>document.querySelector(s);
+const cs=()=>getComputedStyle(document.documentElement);
+const cv=n=>cs().getPropertyValue(n).trim();
+const DEC={USDKRW:2,USDTWD:3,USDINR:3,USDIDR:1,USDPHP:3,USDMYR:4};
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmt=(x,d=2)=>x==null||!isFinite(x)?'\u2013':Number(x).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const sg=(x,d=2)=>x==null?'\u2013':(x>0?'+':'')+fmt(x,d);
+const usd=x=>x==null?'\u2013':(x<0?'-':'')+'$'+Math.round(Math.abs(x)).toLocaleString('en-US');
+const mon=s=>{const p=s.split('-');return MON[+p[1]-1]+' '+p[0].slice(2)};
+const dlong=s=>{const p=s.split('-');return +p[2]+' '+MON[+p[1]-1]+' '+p[0]};
+let D,K,N,TR,sel='USDKRW',days=504,charts={},legY='USDKRW',legX='USDINR';
+const THR=1.5;
+
+/* ---------- chart plumbing ---------- */
+const shade={id:'shade',beforeDatasetsDraw(c,_,o){
+  if(!o||!o.prob)return;const {ctx,chartArea:a,scales:{x}}=c;if(!a)return;
+  const h=(x.getPixelForValue(Math.min(1,o.prob.length-1))-x.getPixelForValue(0))/2||0;
+  ctx.save();ctx.fillStyle=o.color;let s=null;const p=o.prob;
+  for(let i=0;i<=p.length;i++){const on=i<p.length&&p[i]>0.5;
+    if(on&&s===null)s=i;
+    if(!on&&s!==null){const x0=x.getPixelForValue(s)-h,x1=x.getPixelForValue(i-1)+h;ctx.fillRect(x0,a.top,x1-x0,a.bottom-a.top);s=null}}
+  ctx.restore()}};
+const split={id:'split',afterDatasetsDraw(c,_,o){
+  if(!o||o.idx==null||o.idx<=0)return;const {ctx,chartArea:a,scales:{x}}=c;const px=x.getPixelForValue(o.idx);
+  ctx.save();ctx.strokeStyle=o.color;ctx.setLineDash([4,4]);ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(px,a.top);ctx.lineTo(px,a.bottom);ctx.stroke();
+  ctx.setLineDash([]);ctx.fillStyle=o.color;ctx.font='11px '+cv('--f-mono');ctx.textAlign='left';ctx.fillText('out-of-sample \u2192',px+5,a.top+11);ctx.restore()}};
+const xhair={id:'xhair',afterDatasetsDraw(c){
+  const t=c.tooltip;if(!t||!t.getActiveElements().length)return;const {ctx,chartArea:a}=c;const px=t.getActiveElements()[0].element.x;
+  ctx.save();ctx.strokeStyle=cv('--muted');ctx.globalAlpha=.5;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(px,a.top);ctx.lineTo(px,a.bottom);ctx.stroke();ctx.restore()}};
+Chart.register(shade,split,xhair);
+
+function opts(labels,ytitle,o={}){
+  const ink=cv('--ink'),mut=cv('--muted'),line=cv('--line');
+  return{responsive:true,maintainAspectRatio:false,animation:false,
+    interaction:{mode:'index',intersect:false},
+    plugins:{
+      legend:{display:o.legend!==false,position:'top',align:'start',labels:{usePointStyle:true,boxWidth:7,boxHeight:7,color:ink,font:{size:11},filter:i=>!!i.text&&!/^_/.test(i.text)}},
+      tooltip:{filter:i=>!/^_/.test(i.dataset.label||'_'),callbacks:{
+        title:it=>o.xnum?it[0].label:dlong(it[0].label),
+        label:c=>{const v=c.parsed.y;return ' '+c.dataset.label+': '+(v==null?'\u2013':fmt(v,o.dec==null?2:o.dec))}}},
+      shade:o.shade||false,split:o.split||false,xhair:{}},
+    scales:{
+      x:{type:'category',grid:{display:false},border:{color:line},ticks:{color:mut,maxRotation:0,autoSkip:true,maxTicksLimit:o.xticks||7,font:{size:10},
+        callback:function(v){const l=this.getLabelForValue(v);return o.xnum?l:mon(l)}}},
+      y:Object.assign({title:{display:!!ytitle,text:ytitle,color:mut,font:{size:11}},grid:{color:line},border:{display:false},ticks:{color:mut,font:{size:10}}},o.y||{})}};
+}
+function draw(id,cfg){if(charts[id])charts[id].destroy();charts[id]=new Chart($('#'+id),cfg)}
+const ln=(label,data,color,o={})=>Object.assign({type:'line',label,data,borderColor:color,backgroundColor:color,borderWidth:o.w||1.6,pointRadius:0,pointHoverRadius:3,tension:0,fill:false,spanGaps:false},o);
+const rng=()=>Math.max(0,N-days);
+const sl=a=>a.slice(rng());
+
+/* ---------- build ---------- */
+function init(){
+  K=D.meta.pairs;N=D.meta.n;TR=D.meta.train;
+  $('#asof').textContent='As of '+dlong(D.meta.asof)+' close \u00b7 '+N.toLocaleString('en-US')+' business days \u00b7 1M NDF \u00b7 USD notional 10m';
+  const pt=$('#pairTabs');
+  K.forEach(k=>{const b=document.createElement('button');b.textContent=k;b.dataset.k=k;b.setAttribute('aria-pressed',k===sel);b.onclick=()=>pick(k);pt.appendChild(b)});
+  $('#rangeTabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{days=+b.dataset.d;$('#rangeTabs').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderSel()});
+  ['legY','legX'].forEach(id=>{const s=$('#'+id);K.forEach(k=>{const o=document.createElement('option');o.value=k;o.textContent=k;s.appendChild(o)});
+    s.onchange=()=>{legY=$('#legY').value;legX=$('#legX').value;renderCross()}});
+  $('#legY').value=legY;$('#legX').value=legX;
+  renderXS();renderStatic();renderSel();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{renderStatic();renderSel()});
+  new MutationObserver(()=>{renderStatic();renderSel()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+}
+function pick(k){sel=k;$('#pairTabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));renderXS();renderSel()}
+const P=k=>D.pairs[k];
+const st=k=>D.pairs[k].stats;
+function sigOf(z){return z>=THR?['up','\u25BC SHORT BASIS']:z<=-THR?['dn','\u25B2 LONG BASIS']:Math.abs(z)>=1?['w','\u25CF WATCH']:['f','\u25CB FLAT']}
+function zbg(z){const a=Math.min(Math.abs(z)/3,1)*.55;return z>=0?`rgba(194,58,54,${a})`:`rgba(37,125,224,${a})`}
+function pbg(p){return `rgba(194,58,54,${Math.min(p,1)*.55})`}
+
+function renderXS(){
+  const h=['Pair','Spot','NDF 1M','Fwd pts','Carry %','Basis bp','1Y pctl','z','P(stress)','Half-life d','ADF p','Vol %','Carry/risk','Bid-offer bp','Signal'];
+  let s='<thead><tr>'+h.map(x=>`<th>${x}</th>`).join('')+'</tr></thead><tbody>';
+  K.forEach(k=>{const x=st(k),d=DEC[k],g=sigOf(x.z);
+    s+=`<tr data-k="${k}" tabindex="0" class="${k===sel?'on':''}"><td><b>${k}</b></td><td>${fmt(x.spot,d)}</td><td>${fmt(x.ndf,d)}</td><td>${sg(x.pts,1)}</td><td>${sg(x.prem,2)}</td><td>${sg(x.basis,1)}</td><td>${fmt(x.b_pctl,0)}</td>
+    <td style="background:${zbg(x.z)}">${sg(x.z,2)}</td><td style="background:${pbg(x.prob)}">${fmt(x.prob,2)}</td><td>${fmt(x.half_all,1)}</td><td>${x.adf_p<0.001?'<0.001':fmt(x.adf_p,3)}</td><td>${fmt(x.vol_g,1)}</td><td>${sg(x.cr,2)}</td><td>${fmt(x.spr_bp,2)}</td><td><span class="pill ${g[0]}">${g[1]}</span></td></tr>`});
+  const t=$('#xsTable');t.innerHTML=s+'</tbody>';
+  t.querySelectorAll('tr[data-k]').forEach(r=>{r.onclick=()=>pick(r.dataset.k);r.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(r.dataset.k)}}});
+}
+
+function tile(k,v,n){return `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n||'&nbsp;'}</div></div>`}
+function kv(el,rows){$(el).innerHTML=rows.map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')}
+
+function renderSel(){
+  const k=sel,p=P(k),x=p.stats,d=DEC[k],s=p.series,a=rng();
+  $('#selName').textContent=k;$('#selSub').textContent=p.name+' \u00b7 pip '+p.pip;
+  const g=sigOf(x.z);
+  $('#tiles').innerHTML=
+    tile('NDF 1M outright',fmt(x.ndf,d),'bid '+fmt(x.bid,d)+' / ask '+fmt(x.ask,d))+
+    tile('Forward points',sg(x.pts,1),'pips; spot '+fmt(x.spot,d))+
+    tile('Basis',sg(x.basis,1)+' bp','1Y percentile '+fmt(x.b_pctl,0))+
+    tile('Kalman z',sg(x.z,2),`<span class="pill ${g[0]}">${g[1]}</span>`)+
+    tile('P(stress regime)',fmt(x.prob,2),'duration '+fmt(x.hmm_dur_stress,0)+'d when on')+
+    tile('Half-life',fmt(x.half_all,1)+' d','\u03ba = '+fmt(x.kappa,1)+' per year')+
+    tile('Vol forecast 1d',fmt(x.vol_next,1)+'%','EWMA '+fmt(x.vol_e,1)+'% \u00b7 21d '+fmt(x.vol_r,1)+'%')+
+    tile('Carry-to-risk',sg(x.cr,2),'premium '+sg(x.prem,2)+'% p.a.');
+  const labels=sl(D.meta.dates);
+  const o0=(s.basis.length-labels.length);
+  const prob=sl(s.prob);
+  const spIdx=TR-rng();
+  const fv=sl(s.fv),bd=s.band[0];
+  const up=fv.map(v=>v+bd),lo=fv.map(v=>v-bd);
+  draw('ch-basis',{type:'line',data:{labels,datasets:[
+    ln('Basis (bp)',sl(s.basis),cv('--s1'),{w:1.4}),
+    ln('Fair value',fv,cv('--s2'),{w:1.6}),
+    ln('_up',up,'transparent',{borderWidth:0,fill:'+1',backgroundColor:cv('--s2')+'26'}),
+    ln('_lo',lo,'transparent',{borderWidth:0})]},
+    options:opts(labels,'bp, annualised',{dec:1,shade:{prob,color:cv('--shade')},split:{idx:spIdx,color:cv('--muted')}})});
+  const z=sl(s.z);const ent=Array(z.length).fill(null),ent2=Array(z.length).fill(null);
+  p.entries.forEach(e=>{const i=e[0]-a;if(i>=0&&i<z.length){(e[1]>0?ent:ent2)[i]=z[i]}});
+  draw('ch-z',{type:'line',data:{labels,datasets:[
+    ln('z',z,cv('--s1'),{w:1.3}),
+    ln('+1.5',z.map(()=>THR),cv('--muted'),{w:1,borderDash:[4,4]}),
+    ln('-1.5',z.map(()=>-THR),cv('--muted'),{w:1,borderDash:[4,4]}),
+    ln('Short-basis entry',ent,cv('--bad'),{showLine:false,pointStyle:'triangle',pointRadius:6,pointRotation:180,backgroundColor:cv('--bad'),borderColor:cv('--surface'),borderWidth:1.5}),
+    ln('Long-basis entry',ent2,cv('--good'),{showLine:false,pointStyle:'triangle',pointRadius:6,backgroundColor:cv('--good'),borderColor:cv('--surface'),borderWidth:1.5})]},
+    options:opts(labels,'z (std units)',{dec:2,shade:{prob,color:cv('--shade')},split:{idx:spIdx,color:cv('--muted')}})});
+  kv('#kvOU',[['OU half-life, train / full',fmt(x.half_in,1)+' / '+fmt(x.half_all,1)+' d'],['Long-run mean \u03bc',fmt(x.mu,1)+' bp'],['Stationary \u03c3',fmt(x.sd_inf,1)+' bp'],
+    ['ADF p-value',x.adf_p<0.001?'<0.001':fmt(x.adf_p,3)],['VR(5) / z',fmt(x.vr5,2)+' / '+sg(x.vr5z,1)],['VR(20) / z',fmt(x.vr20,2)+' / '+sg(x.vr20z,1)],['Hurst exponent',fmt(x.hurst,2)]]);
+  kv('#kvHMM',[['P(stress), last close',fmt(x.prob,2)],['Expected stress duration',fmt(x.hmm_dur_stress,1)+' d'],['Expected calm duration',fmt(x.hmm_dur_calm,1)+' d'],['Vol ratio stress / calm',fmt(x.hmm_vol_ratio,2)+'\u00d7'],
+    ['Agreement with simulated state',fmt(x.regime_acc*100,0)+'%']]);
+  kv('#kvKF',[['Fair value now',sg(x.fv,1)+' bp'],['Gap to fair value',sg(x.basis-x.fv,1)+' bp'],['Scale \u03c3 (train gap)',fmt(x.kal_sd,1)+' bp'],['AR(1) coefficient \u03c6',fmt(x.kal_phi,3)],
+    ['Entry band',fmt(THR*x.kal_sd,1)+' bp'],['Basis daily \u03c3 (EWMA)',fmt(x.db_sd,2)+' bp']]);
+  // yields
+  draw('ch-yld',{type:'line',data:{labels,datasets:[
+    ln('NDF-implied yield',sl(s.ndfyld),cv('--s1')),ln('Onshore yield',sl(s.ron),cv('--s2')),ln('USD rate',sl(D.common.usd),cv('--s3'),{borderDash:[5,3],w:1.3})]},
+    options:opts(labels,'% p.a.',{dec:2,shade:{prob,color:cv('--shade')}})});
+  draw('ch-spr',{type:'line',data:{labels,datasets:[ln('Bid-offer (bp of spot)',sl(s.spr),cv('--s1'),{fill:true,backgroundColor:cv('--s1')+'22'})]},
+    options:opts(labels,'bp of spot',{dec:2,legend:false,shade:{prob,color:cv('--shade')}})});
+  // scatter
+  const sc=p.scatter,xs=sc.x,mn=Math.min(...xs),mx=Math.max(...xs);
+  draw('ch-sc',{type:'scatter',data:{datasets:[
+    {label:'days',data:xs.map((v,i)=>({x:v,y:sc.y[i]})),backgroundColor:cv('--s1')+'88',pointRadius:2.5,borderWidth:0},
+    {label:'OLS fit',type:'line',data:[{x:mn,y:sc.a+sc.b*mn},{x:mx,y:sc.a+sc.b*mx}],borderColor:cv('--s2'),borderWidth:2,pointRadius:0}]},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>`ln vol ${fmt(c.parsed.x,2)}, ln width ${fmt(c.parsed.y,2)}`}}},
+      scales:{x:{title:{display:true,text:'ln(GARCH vol, % p.a.)',color:cv('--muted'),font:{size:11}},grid:{color:cv('--line')},ticks:{color:cv('--muted'),font:{size:10}}},
+              y:{title:{display:true,text:'ln(width, bp)',color:cv('--muted'),font:{size:11}},grid:{color:cv('--line')},ticks:{color:cv('--muted'),font:{size:10}}}}}});
+  $('#scNote').textContent='Elasticity '+fmt(x.spr_elast,2)+', R\u00b2 '+fmt(x.spr_r2,2)+'. A 10% rise in volatility widens the quote by about '+fmt(x.spr_elast*10,1)+'%.';
+  kv('#kvQ',[['Bid',fmt(x.bid,d)],['Ask',fmt(x.ask,d)],['Width',fmt(x.spr_pips,2)+' pips'],['Width',fmt(x.spr_bp,2)+' bp of spot'],['Forward premium',sg(x.prem,2)+'% p.a.'],['Onshore yield',fmt(x.ron,2)+'%'],['NDF-implied yield',fmt(x.ndfyld,2)+'%']]);
+  kv('#kvF',[['\u03b2 (UIP: 1)',fmt(x.fama_b,2)],['HAC s.e.',fmt(x.fama_se,2)],['p-value, \u03b2 = 1',fmt(x.fama_p,3)],['R\u00b2',fmt(x.fama_r2,3)]]);
+  $('#fNote').textContent=x.fama_p<0.05?'UIP rejected at 5%: the forward premium does not predict depreciation one-for-one.':'No rejection of UIP at 5%; the standard error is wide, so the test has little power on this sample.';
+  // vol
+  draw('ch-vol',{type:'line',data:{labels,datasets:[ln('GARCH(1,1)-t',sl(s.vol_g),cv('--s1')),ln('EWMA 0.94',sl(s.vol_e),cv('--s2'),{w:1.3}),ln('Realised 21d',sl(s.vol_r),cv('--s3'),{w:1.1})]},
+    options:opts(labels,'% annualised',{dec:2,shade:{prob,color:cv('--shade')}})});
+  draw('ch-cr',{type:'line',data:{labels,datasets:[ln('Carry-to-risk',sl(s.cr),cv('--s1')),ln('_0',sl(s.cr).map(()=>0),cv('--muted'),{w:1,borderDash:[3,3]})]},
+    options:opts(labels,'ratio',{dec:2,legend:false,shade:{prob,color:cv('--shade')}})});
+  renderCross();renderBT();renderRisk();
+}
+
+function renderStatic(){
+  const C=D.common,col=[cv('--s1'),cv('--s2'),cv('--s3')];
+  draw('ch-scree',{type:'bar',data:{labels:C.pca.ev.map((_,i)=>'PC'+(i+1)),datasets:[{label:'Variance %',data:C.pca.ev,backgroundColor:cv('--s1'),borderRadius:3}]},
+    options:Object.assign(opts(null,'% of variance',{legend:false,xnum:true,dec:1}),{interaction:{mode:'index',intersect:false}})});
+  draw('ch-load',{type:'bar',data:{labels:K,datasets:C.pca.load.map((l,i)=>({label:'PC'+(i+1),data:l,backgroundColor:col[i],borderRadius:2}))},
+    options:opts(null,'loading',{xnum:true,dec:2})});
+  const rz=K.map(k=>P(k).series.zres[N-1]);
+  draw('ch-res',{type:'bar',data:{labels:K,datasets:[{label:'z ex-PC1',data:rz,backgroundColor:rz.map(v=>v>=0?cv('--bad'):cv('--s1')),borderRadius:2}]},
+    options:opts(null,'z',{legend:false,xnum:true,dec:2})});
+  const lab=D.meta.dates;
+  draw('ch-pc1',{type:'line',data:{labels:lab,datasets:[ln('PC1 factor',C.F1,cv('--s7'),{w:1.3})]},options:opts(lab,'std units',{legend:false,dec:2})});
+  const L=C.L,F=C.F1,m=a=>a.reduce((x,y)=>x+y,0)/a.length,mf=m(F),ml=m(L);
+  let sxy=0,sxx=0,syy=0;for(let i=0;i<F.length;i++){sxy+=(F[i]-mf)*(L[i]-ml);sxx+=(F[i]-mf)**2;syy+=(L[i]-ml)**2}
+  $('#pcNote').textContent='Simulation diagnostic: correlation of PC1 with the hidden offshore-USD-demand state is '+fmt(sxy/Math.sqrt(sxx*syy),2)+'. PC1 explains '+fmt(C.pca.ev[0],1)+'% of daily basis variance.';
+  heat('#hb',C.corr_b);heat('#hr',C.corr_r);
+}
+function heat(id,M){
+  let s='<thead><tr><th></th>'+K.map(k=>`<th style="text-align:center">${k.slice(3)}</th>`).join('')+'</tr></thead><tbody>';
+  M.forEach((r,i)=>{s+=`<tr><td><b>${K[i].slice(3)}</b></td>`+r.map((v,j)=>{const a=Math.abs(v)*.7,c=v>=0?'37,125,224':'194,58,54';
+    return `<td style="background:rgba(${c},${a});${a>.45?'color:#fff':''}">${v.toFixed(2)}</td>`}).join('')+'</tr>'});
+  $(id).innerHTML=s+'</tbody>';
+}
+
+function renderCross(){
+  let y=legY,x=legX;if(y===x){const o=K.find(k=>k!==y);x=o;legX=o;$('#legX').value=o}
+  let i=K.indexOf(y),j=K.indexOf(x);if(i>j){[y,x]=[x,y];[i,j]=[j,i];legY=y;legX=x;$('#legY').value=y;$('#legX').value=x}
+  const c=D.common.cross[y+'|'+x],a=rng(),labels=sl(D.meta.dates),z=sl(c.z);
+  draw('ch-xz',{type:'line',data:{labels,datasets:[ln('Spread z',z,cv('--s1'),{w:1.3}),ln('_u',z.map(()=>2),cv('--muted'),{w:1,borderDash:[4,4]}),ln('_l',z.map(()=>-2),cv('--muted'),{w:1,borderDash:[4,4]})]},
+    options:opts(labels,'z (std units)',{dec:2,legend:false,split:{idx:TR-a,color:cv('--muted')}})});
+  draw('ch-xb',{type:'line',data:{labels,datasets:[ln('\u03b2t',sl(c.beta),cv('--s2')),ln('_o',sl(c.beta).map(()=>c.ols_beta),cv('--muted'),{w:1,borderDash:[4,4]})]},
+    options:opts(labels,'hedge ratio',{dec:3,legend:false})});
+  kv('#kvX',[['Spread',y+' basis vs '+x+' basis'],['Static OLS \u03b2 / R\u00b2',fmt(c.ols_beta,2)+' / '+fmt(c.r2,2)],['Engle-Granger p',c.eg_p<0.001?'<0.001':fmt(c.eg_p,3)],['Residual half-life',fmt(c.half,1)+' d'],['\u03b2t now',fmt(c.beta[N-1],2)],['z now',sg(c.z[N-1],2)]]);
+  let s='<thead><tr><th>Y \\ X</th>'+K.map(k=>`<th style="text-align:center">${k.slice(3)}</th>`).join('')+'</tr></thead><tbody>';
+  K.forEach((r,ri)=>{s+=`<tr><td><b>${r.slice(3)}</b></td>`;K.forEach((q,qi)=>{
+    if(ri===qi){s+='<td>\u2013</td>';return}
+    const lo=Math.min(ri,qi),hi=Math.max(ri,qi),cc=D.common.cross[K[lo]+'|'+K[hi]];
+    const sel_=(K[lo]===y&&K[hi]===x);
+    if(ri<qi)s+=`<td class="cx" tabindex="0" data-y="${K[lo]}" data-x="${K[hi]}" style="background:${zbg(cc.z[N-1])};${sel_?'outline:2px solid var(--ink);outline-offset:-2px':''}">${sg(cc.z[N-1],1)}</td>`;
+    else s+=`<td class="cx" tabindex="0" data-y="${K[lo]}" data-x="${K[hi]}" style="${sel_?'outline:2px solid var(--ink);outline-offset:-2px;':''}color:${cc.eg_p<0.05?'var(--good)':'var(--muted)'}">${cc.eg_p<0.001?'<.001':cc.eg_p.toFixed(3)}</td>`;
+  });s+='</tr>'});
+  const t=$('#hx');t.innerHTML=s+'</tbody>';
+  t.querySelectorAll('td.cx').forEach(td=>{const go=()=>{legY=td.dataset.y;legX=td.dataset.x;$('#legY').value=legY;$('#legX').value=legX;renderCross()};td.onclick=go;td.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}}});
+}
+
+function renderRisk(){
+  const k=sel,h=P(k).hist,x=st(k);
+  draw('ch-hist',{type:'bar',data:{labels:h.x.map(v=>v.toFixed(2)),datasets:[
+    {type:'bar',label:'Empirical',data:h.y,backgroundColor:cv('--s1')+'88',borderWidth:0,barPercentage:1,categoryPercentage:1,order:3},
+    {type:'line',label:'Normal',data:h.npdf,borderColor:cv('--muted'),borderDash:[4,3],borderWidth:1.5,pointRadius:0,order:1},
+    {type:'line',label:'Student-t (\u03bd='+fmt(h.nu,1)+')',data:h.tpdf,borderColor:cv('--s2'),borderWidth:2,pointRadius:0,order:2}]},
+    options:Object.assign(opts(null,'density',{xnum:true,dec:3,xticks:9}),{})});
+  $('#hNote').textContent='Fitted \u03bd = '+fmt(h.nu,1)+' implies excess kurtosis '+fmt(6/(h.nu-4),1)+'; the normal density understates the tails and overstates the centre.';
+  let s='<thead><tr><th>Pair</th><th>VaR 99% FHS</th><th>ES 99%</th><th>VaR 99% t</th><th>Basis PV01</th><th>Basis VaR 99%</th></tr></thead><tbody>';
+  K.forEach(q=>{const y=st(q);s+=`<tr class="${q===k?'on':''}"><td><b>${q}</b></td><td>${usd(y.var99_usd)}</td><td>${usd(y.es99_usd)}</td><td>${usd(y.var99_t/100*D.meta.notional)}</td><td>${usd(y.pv01)}/bp</td><td>${usd(y.basis_var99_usd)}</td></tr>`});
+  $('#varT').innerHTML=s+'</tbody>';
+}
+
+function renderBT(){
+  const k=sel,p=P(k),C=D.common.portfolio,lab=D.meta.dates.slice(TR);
+  draw('ch-pnl',{type:'line',data:{labels:lab,datasets:[
+    ln('Portfolio, 6 pairs',C.base.cum,cv('--s1'),{w:2}),ln('Portfolio, regime-filtered',C.regime.cum,cv('--s3'),{w:1.4}),
+    ln(k+' net',p.series.cum,cv('--s2'),{w:1.4}),ln(k+' gross of cost',p.series.cum_g,cv('--s2'),{w:1,borderDash:[4,3]})]},
+    options:opts(lab,'USD thousands',{dec:1})});
+  draw('ch-dd',{type:'line',data:{labels:lab,datasets:[ln('Drawdown',C.base.dd,cv('--bad'),{fill:true,backgroundColor:cv('--bad')+'33'})]},
+    options:opts(lab,'USD thousands',{dec:1,legend:false})});
+  const A=C.base.stats,B=C.regime.stats,S=st(k).bt;
+  const rows=[['Net P&L, total',v=>usd(v),'net'],['Annualised P&L',usd,'ann_pnl'],['Annualised vol',usd,'ann_vol'],['Sharpe (ann.)',v=>fmt(v,2),'sharpe'],['Probabilistic Sharpe',v=>fmt(v,3),'psr'],
+    ['Max drawdown',usd,'max_dd'],['Gross P&L',usd,'gross'],['Transaction cost',usd,'cost'],['Hit rate (days with P&amp;L)',v=>fmt(v*100,1)+'%','hit'],['Entries',v=>fmt(v,0),'trades'],['Time in market',v=>fmt(v*100,0)+'%','in_mkt'],['Skew / kurtosis',null,'skew']];
+  let s=`<thead><tr><th>Metric</th><th>Portfolio</th><th>Portfolio, regime-filtered</th><th>${k}</th></tr></thead><tbody>`;
+  rows.forEach(r=>{const f=r[1];const c=o=>f?f(o[r[2]]):fmt(o.skew,2)+' / '+fmt(o.kurt,1);s+=`<tr><td>${r[0]}</td><td>${c(A)}</td><td>${c(B)}</td><td>${c(S)}</td></tr>`});
+  $('#btT').innerHTML=s+'</tbody>';
+}
+
+fetch('data.json').then(r=>r.json()).then(d=>{D=d;init()}).catch(e=>{$('#asof').textContent='Could not load data.json: '+e.message});
+})();
+</script>
+</body>
+</html>
