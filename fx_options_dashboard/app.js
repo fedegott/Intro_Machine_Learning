@@ -594,6 +594,54 @@ ${pyBox(PY.life)}`, () => {
   chart('h-c2', { series: [{ name: 'Paths (%)', x: hg.x, y: hg.y, bars: true, bw: hg.bw }], xLabel: `Terminal hedged P&L (${m.quote} pips)`, yLabel: 'Share of paths (%)', xFmt: (v) => nf(v, 0), legend: false, vlines: [{ x: 0, label: 'Zero' }] });
 });
 
+
+/* =====================  5b. GREEKS THROUGH TIME  ===================== */
+DEF('gpath', 'Greeks to expiry', () => `
+<div class="split">
+<div class="card prose"><h3>Concept</h3>
+<p>The Greeks of a fixed option are not constants: they are functions of spot and of time to expiry τ. Holding the option from inception to expiry along a spot path S(t), with volatility fixed at the strike (sticky strike), gives the trajectory of each sensitivity. Three paths are simulated deterministically: spot rising, falling, and unchanged.</p>
+<pre class="eq">Γ ∝ 1 / (S σ √τ)     ν ∝ √τ · n(d₁)     Θ ≈ −½ σ² S² Γ + carry     Δ → 1{S &gt; K} as τ → 0</pre>
+<p><b>At the money</b> gamma rises as 1/√τ while vega falls as √τ, so the position trades vega risk for gamma risk as expiry approaches. <b>Out of the money</b> (path moving away from the strike) all four Greeks decay towards zero. <b>In the money</b> delta saturates at ±1 and gamma, vega and theta vanish. The path that ends near the strike has the largest late-life gamma and theta (pin risk).</p>
+<p>The option is the one defined on the <b>Vanilla</b> tab (strike, type, volatility rule); charts show a long position per unit of foreign notional.</p></div>
+<div class="card"><h3>Scenario</h3><div class="fg">
+${fld('gp-move', 'Terminal spot move', 5, { step: 0.5, unit: '% ±' })}
+${sel('gp-shape', 'Path shape', [['lin', 'Steady drift'], ['late', 'Move late in life'], ['early', 'Move early in life']], 'lin')}
+</div><p class="note">Up path: S<sub>T</sub> = S₀(1 + move); down path: S₀(1 − move); flat: S₀. Log-linear interpolation in between (shape alters timing).</p></div></div>
+<div class="cgrid">
+${chartBox('gp-c0', 'Spot paths', 'Deterministic scenarios, strike shown as dashed line')}
+${chartBox('gp-c1', 'Option value', 'Pips of domestic currency per unit foreign')}
+${chartBox('gp-c2', 'Delta', 'Spot delta, per unit foreign')}
+${chartBox('gp-c3', 'Gamma', 'Cash gamma: % of notional change in delta per 1% spot move')}
+${chartBox('gp-c4', 'Vega', 'Pips per vol point')}
+${chartBox('gp-c5', 'Theta', 'Pips per calendar day')}
+</div>
+<div class="card"><h3>Checkpoints</h3><div id="gp-table"></div></div>`, () => {
+  const m = G, o = currentOption(m);
+  if (!o.K || !isFinite(o.K)) { $('gp-table').innerHTML = '<div class="warn">Define a valid strike on the Vanilla tab.</div>'; return; }
+  const { type, K, vol } = o, mv = val('gp-move') / 100, shape = $('gp-shape').value, D = m.days;
+  const sh = (u) => (shape === 'late' ? u * u * u : shape === 'early' ? 1 - Math.pow(1 - u, 3) : u);
+  const ts = lin(0, D - 0.5, 90), sc = [['Up', 1 + mv, 1], ['Flat', 1, 2], ['Down', 1 - mv, 4]];
+  const path = (k) => ts.map((t) => m.S * Math.exp(Math.log(k) * sh(t / D)));
+  const gs = sc.map(([, k]) => path(k).map((S, i) => FX.gk(type, S, K, (D - ts[i]) / 365, m.rd, m.rf, vol)));
+  const ser = (f) => sc.map(([n, , c], j) => ({ name: n, x: ts, y: gs[j].map((g, i) => f(g, path(sc[j][1])[i])), color: c === 4 ? 4 : c === 2 ? 3 : 1 }));
+  const px_ = sc.map(([, k]) => path(k));
+  const colr = (c) => (c === 4 ? 4 : c === 2 ? 3 : 1);
+  const mk = (f) => sc.map(([n, , c], j) => ({ name: n, x: ts, y: gs[j].map((g, i) => f(g, px_[j][i])), color: colr(c) }));
+  const base = { xLabel: 'Days elapsed since inception (d)', xFmt: (v) => nf(v, 0) };
+  chart('gp-c0', { ...base, series: sc.map(([n, , c], j) => ({ name: n, x: ts, y: px_[j], color: colr(c) })), yLabel: `Spot (${m.quote} per ${m.base})`, yFmt: px, hlines: [{ y: K }] });
+  chart('gp-c1', { ...base, series: mk((g) => g.price * m.pipF), yLabel: `Value (${m.quote} pips)`, zero: true });
+  chart('gp-c2', { ...base, series: mk((g) => g.delta), yLabel: 'Spot delta (per unit foreign)', zero: true });
+  chart('gp-c3', { ...base, series: mk((g, S) => g.gamma * S * 0.01 * 100), yLabel: 'Cash gamma (% notional per 1%)', zero: true });
+  chart('gp-c4', { ...base, series: mk((g) => g.vega * 0.01 * m.pipF), yLabel: `Vega (${m.quote} pips per vol pt)`, zero: true });
+  chart('gp-c5', { ...base, series: mk((g) => g.theta * m.pipF), yLabel: `Theta (${m.quote} pips per day)` });
+  const marks = [0, 0.25, 0.5, 0.75, 0.9, 0.99], rows = [];
+  sc.forEach(([n, k], j) => marks.forEach((u) => {
+    const t = Math.min(u * D, D - 0.5), S = m.S * Math.exp(Math.log(k) * sh(t / D)), g = FX.gk(type, S, K, (D - t) / 365, m.rd, m.rf, vol);
+    rows.push([n, nf(D - t, 0) + ' d', px(S), nf(g.delta, 3), nf(g.gamma * S * 1, 3) === '' ? '' : nf(g.gamma * S * 0.01 * 100, 2) + '%', nf(g.vega * 0.01 * m.pipF, 2), nf(g.theta * m.pipF, 2), nf(g.price * m.pipF, 1)]);
+  }));
+  $('gp-table').innerHTML = tbl(['Path', 'Days left', 'Spot', 'Delta', 'Cash gamma', `Vega (pips/pt)`, 'Theta (pips/d)', 'Value (pips)'], rows);
+});
+
 /* =====================  6. DIGITALS AND TOUCHES  ===================== */
 DEF('digital', 'Digitals', () => `
 <div class="split">
